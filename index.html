@@ -51,6 +51,9 @@ header #srcname{margin-left:auto;color:var(--dim);font-size:10px;white-space:now
 .b[disabled]{opacity:.45}
 .auto{display:flex;align-items:center;gap:4px;color:var(--dim);font-size:10px}
 .auto input{margin:0}
+.sep{flex:none;width:1px;height:18px;background:var(--line);margin:0 2px}
+#bEnc.stale{border-color:var(--accent);color:var(--accent)}
+#bEnc.stale::after{content:' •'}
 
 #deck{flex:none;max-height:30vh;display:flex;flex-direction:column;
   background:var(--panel);border-top:1px solid var(--line)}
@@ -88,6 +91,7 @@ select{width:100%;height:24px;font:inherit;font-size:11px;color:var(--ink);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #avg{display:block;width:100%;height:72px;border:1px solid var(--line);border-radius:3px;background:#000}
 #peaks{font:10px/1.4 ui-monospace,Menlo,monospace;color:var(--ink);white-space:pre;overflow-x:auto}
+
 </style>
 </head>
 <body>
@@ -101,11 +105,13 @@ select{width:100%;height:24px;font:inherit;font-size:11px;color:var(--ink);
 
   <div id="transport">
     <button class="b p" id="bPlay">Play</button>
+    <button class="b" id="bImg">Image</button>
     <button class="b" id="bEnc">Encode</button>
+    <label class="auto" title="Re-encode automatically whenever an Image, Tones or Levels setting changes"><input type="checkbox" id="auto" checked>Auto</label>
+    <span class="sep"></span>
     <button class="b" id="bMic">Mic</button>
-    <button class="b" id="bFile">Load</button>
+    <button class="b" id="bFile">Audio</button>
     <button class="b" id="bSnap">Snap</button>
-    <label class="auto"><input type="checkbox" id="auto">Auto</label>
     <span id="tm">0.0 / 0.0 s</span>
   </div>
 
@@ -126,7 +132,10 @@ const $=id=>document.getElementById(id);
 const cv=$('cv'), g=cv.getContext('2d');
 
 /* ───────── controls ───────── */
+// Spectro tabs run in workflow order: encode (image → tones → levels) | display | input | output.
+// A thin divider in the tab bar marks where each group starts.
 const TABS=[['image','Image'],['tones','Tones'],['levels','Levels'],['view','View'],['mic','Mic'],['stats','Stats'],['file','File']];
+const IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
 const OPT_FFT=[['512','512'],['1024','1024'],['2048','2048'],['4096','4096'],['8192','8192']];
 const C=[
  // image → matrix
@@ -138,10 +147,10 @@ const C=[
  {tab:'tones',k:'dur',t:'Duration',min:2,max:40,step:.5,def:12,cat:'enc',f:v=>(+v).toFixed(1)+' s'},
  {tab:'tones',k:'tones',t:'Tones (image rows)',min:16,max:400,step:1,def:128,cat:'enc'},
  {tab:'tones',k:'cols',t:'Columns (image time steps)',min:16,max:512,step:1,def:256,cat:'enc'},
- {tab:'tones',k:'fLo',t:'Lowest tone',min:50,max:21500,step:10,def:200,cat:'enc',f:v=>v+' Hz'},
- {tab:'tones',k:'fHi',t:'Highest tone',min:200,max:22000,step:10,def:8000,cat:'enc',f:v=>v+' Hz'},
- {tab:'tones',k:'fscale',t:'Tone spacing',ty:'select',opts:[['lin','Linear'],['log','Logarithmic']],def:'lin',cat:'enc'},
- {tab:'tones',k:'phase',t:'Tone phase',ty:'select',opts:[['rand','Random'],['zero','Aligned']],def:'rand',cat:'enc'},
+ {tab:'tones',k:'fLo',t:'Lowest tone',min:0,max:20500,step:100,def:18000,cat:'enc',f:v=>(+v/1000).toFixed(2)+' kHz'},
+ {tab:'tones',k:'fHi',t:'Highest tone',min:0,max:25000,step:100,def:21000,cat:'enc',f:v=>(+v/1000).toFixed(2)+' kHz'},
+ {tab:'tones',k:'fscale',t:'Tone spacing',ty:'select',opts:[['lin','Linear'],['log','Logarithmic']],def:'log',cat:'enc'},
+ {tab:'tones',k:'phase',t:'Tone phase',ty:'select',opts:[['rand','Random'],['zero','Aligned']],def:'zero',cat:'enc'},
  // levels
  {tab:'levels',k:'amp',t:'Brightness to loudness',ty:'select',opts:[['db','Decibel-linear'],['lin','Linear amplitude']],def:'db',cat:'enc'},
  {tab:'levels',k:'range',t:'Encode range',min:12,max:90,step:1,def:48,cat:'enc',f:v=>v+' dB'},
@@ -155,9 +164,9 @@ const C=[
  {tab:'view',k:'cmap',t:'Colour map',ty:'select',opts:[['magma','Magma'],['inferno','Inferno'],['gray','Gray']],def:'magma',cat:'paint'},
  {tab:'view',k:'cinv',t:'Reverse colours',ty:'check',def:false,cat:'paint'},
  {tab:'view',k:'vfit',t:'Fit view to tone band',ty:'check',def:true,cat:'paint'},
- {tab:'view',k:'vscale',t:'Frequency axis',ty:'select',opts:[['lin','Linear'],['log','Logarithmic']],def:'lin',cat:'paint'},
- {tab:'view',k:'vLo',t:'View low',min:0,max:23000,step:50,def:0,cat:'paint',f:v=>v+' Hz'},
- {tab:'view',k:'vHi',t:'View high',min:500,max:24000,step:50,def:24000,cat:'paint',f:v=>v+' Hz'},
+ {tab:'view',k:'vscale',t:'Frequency axis',ty:'select',opts:[['lin','Linear'],['log','Logarithmic']],def:'log',cat:'paint'},
+ {tab:'view',k:'vLo',t:'View low',min:0,max:20000,step:50,def:0,cat:'paint',f:v=>v+' Hz'},
+ {tab:'view',k:'vHi',t:'View high',min:500,max:32050,step:50,def:9000,cat:'paint',f:v=>v+' Hz'},
  {tab:'view',k:'grid',t:'Grid lines',ty:'check',def:false,cat:'draw'},
  {tab:'view',k:'reveal',t:'Reveal while playing',ty:'check',def:true,cat:'draw'},
  // live mic
@@ -166,10 +175,10 @@ const C=[
  {tab:'mic',k:'lceil',t:'Top level',min:-90,max:0,step:1,def:-20,cat:'paint',f:v=>v+' dBFS'},
  {tab:'mic',k:'lsmooth',t:'Smoothing',min:0,max:.9,step:.05,def:0,cat:'draw',f:v=>(+v).toFixed(2)},
  {tab:'mic',k:'lmax',t:'Max recording',min:10,max:600,step:10,def:120,cat:'draw',f:v=>v+' s'},
- {tab:'mic',k:'lraw',t:'Raw input (no auto-gain, no noise cut)',ty:'check',def:true,cat:'live'},
  {tab:'mic',k:'lfreeze',t:'Freeze display',ty:'check',def:false,cat:'draw'},
 ];
 const P={}, reg={};
+P.lmode=IOS?'default':'raw';
 
 function mk(c){
   P[c.k]=c.def;
@@ -246,44 +255,26 @@ function buildUI(){
   pv.innerHTML='<div class="l" style="display:flex;justify-content:space-between;color:var(--dim);font-size:10px;margin-bottom:2px"><span>What gets encoded</span><span>top = high pitch</span></div><canvas id="prev"></canvas>';
   pi.prepend(pv); pi.prepend(row);
 
-  // tone band presets — the hidden band is the point of this tool
-  const pt=$('pane_tones');
-  const rp=document.createElement('div'); rp.className='row wide';
-  rp.append(
-    btn('Audible 0.2–8k',()=>bandPreset(200,8000,128,256,'2048')),
-    btn('High 14–16k',()=>bandPreset(14000,16000,96,128,'4096')),
-    btn('Hidden 17–20k',()=>bandPreset(17000,20000,96,128,'4096'))
-  );
-  const np=document.createElement('div'); np.className='note wide';
-  np.textContent='High and Hidden are near-inaudible. Recordings saved as compressed audio (AAC, screen recordings, voice memos) often cut everything above ~16 kHz, so read those back with High, or record lossless.';
-  pt.prepend(np); pt.prepend(rp);
-  const pvw=$('pane_view');
-  const rv=document.createElement('div'); rv.className='row wide';
-  rv.append(
-    btn('Fit tones',()=>{setParam('vfit',true);schedulePaint();refreshHUD();}),
-    btn('Full',()=>viewPreset(0,24000)),
-    btn('0–10k',()=>viewPreset(0,10000)),
-    btn('High 13k+',()=>viewPreset(13000,24000))
-  );
-  pvw.prepend(rv);
-
   // file tab
   const pf=$('pane_file');
   const r2=document.createElement('div'); r2.className='row wide';
   r2.append(btn('Save WAV',saveWav),btn('Save spectrogram PNG',savePng));
   const n=document.createElement('div'); n.className='note wide';
-  n.textContent='Saves open the share sheet. WAV is lossless, so the hidden band survives it. Play it through anything, then open it with Open audio to see the picture again.';
+  n.textContent='WAV is the mono encoded sound. Play it through anything, then open it with Open audio to see the picture again.';
   pf.append(r2,n);
   r2.append(btn('Save stats JSON',saveStats));
 
-  // mic tab extras
+  // mic tab: capture profile and input device
   const pm=$('pane_mic');
-  const dv=document.createElement('div'); dv.className='c wide';
-  dv.innerHTML='<div class="l"><span>Input device</span></div><select id="mdev"><option value="">Default</option></select>';
+  const mg=document.createElement('div'); mg.className='wide'; mg.style.cssText='display:grid;grid-template-columns:1fr 1fr;gap:5px 14px';
+  mg.innerHTML='<div class="c"><div class="l"><span>Mic mode</span></div><select id="mmode"><option value="default">System default (hears highest)</option><option value="loop">Hear own playback (echo cancel off)</option><option value="raw">Raw · processing off</option><option value="proc">Voice processing</option></select></div>'
+    +'<div class="c"><div class="l"><span>Microphone</span></div><select id="mdev"><option value="">Default input</option></select></div>';
   const mn=document.createElement('div'); mn.className='note wide';
-  mn.textContent='Mic starts the live waterfall and records at the same time. Stop mic keeps the recording as a file you can play, scrub, analyse and save.';
-  pm.prepend(mn); pm.prepend(dv);
-  $('mdev').addEventListener('change',()=>{ if(live) reacquire(); });
+  mn.textContent='Mic starts the live waterfall and records at the same time. Press Play while the mic is on to record the phone playing its own sound (Hear own playback mode turns on by itself). Stop mic keeps the recording to play, scrub, analyse and save. No sound at all? Check the volume buttons.';
+  pm.prepend(mg,mn);
+  $('mmode').value=P.lmode;
+  $('mmode').addEventListener('change',()=>{P.lmode=$('mmode').value;if(live)reacquire();});
+  $('mdev').addEventListener('change',()=>{if(live)reacquire();});
 
   // stats tab
   const ps=$('pane_stats');
@@ -293,14 +284,8 @@ function buildUI(){
 
   showTab('image');
 }
-function bandPreset(lo,hi,tones,cols,fft){
-  setParam('fscale','lin'); setParam('fLo',lo); setParam('fHi',hi);
-  setParam('tones',tones); setParam('cols',cols); setParam('vfit',true);
-  if(P.fft!==fft) setParam('fft',fft);
-  markStale(); encode();
-}
-function viewPreset(lo,hi){ setParam('vfit',false); setParam('vLo',lo); setParam('vHi',hi); schedulePaint(); refreshHUD(); }
 function showTab(id){
+  const was=document.querySelector('.pane.on'); if(!was||was.id!=='pane_'+id) $('body').scrollTop=0;
   for(const t of document.querySelectorAll('.tab')) t.classList.toggle('on',t.dataset.t===id);
   for(const p of document.querySelectorAll('.pane')) p.classList.toggle('on',p.id==='pane_'+id);
   if(id==='stats') refreshStats();
@@ -312,7 +297,7 @@ let actx=null, cur=null, spec=null, plot=null, dpr=1, specCv=null;
 let srcCv=null, stale=false, busy=false, again=false, busyMsg='';
 let playing=false, pos=0, startAt=0, curSrc=null, scrub=false, rafId=0, analyzeId=0;
 const curs={on:false,x:0,y:0};
-let prevT=0, autoT=0, paintQ=0;
+let prevT=0, autoT=0, paintQ=0, resumeAt=-1, autoUnfit=false;
 const yieldUI=()=>new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0)));
 
 /* ───────── source image ───────── */
@@ -358,8 +343,7 @@ function loadImageFile(f){
 }
 
 /* ───────── image → matrix ───────── */
-function buildMatrix(){
-  const R=+P.tones, Cc=+P.cols;
+function buildMatrix(R=+P.tones, Cc=+P.cols){
   const sm=resample(srcCv,srcCv.width,srcCv.height,Cc,R);
   const d=sm.getContext('2d').getImageData(0,0,Cc,R).data;
   const M=new Float32Array(R*Cc);
@@ -381,23 +365,28 @@ function updatePreview(){
   x.putImageData(id,0,0);
 }
 function markStale(){
-  stale=true; clearTimeout(prevT); prevT=setTimeout(updatePreview,60); refreshHUD();
-  if($('auto').checked){clearTimeout(autoT);autoT=setTimeout(()=>encode(),700);}
+  stale=true; clearTimeout(prevT); prevT=setTimeout(updatePreview,60); refreshHUD(); encState();
+  if($('auto').checked&&!live){clearTimeout(autoT);autoT=setTimeout(()=>encode(),700);}
 }
+function encState(){ $('bEnc').classList.toggle('stale',stale&&!!srcCv); }
 
 /* ───────── encoder: image → additive sines ───────── */
-function seeded(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
 function effCfg(){
-  const SR=actx?actx.sampleRate:48000;
+  const SR=44100;
   let fLo=+P.fLo, fHi=+P.fHi;
-  fHi=Math.min(fHi,SR/2-100); fLo=Math.min(fLo,fHi-100);
+  fHi=Math.min(fHi,SR/2-200); fLo=Math.min(fLo,fHi-100);
+  if(P.fscale==='log') fLo=Math.max(fLo,20);   // log spacing needs a non-zero bottom tone
+  if(fHi<=fLo) fHi=fLo+100;
   return {SR,fLo,fHi,R:+P.tones,Cc:+P.cols,dur:+P.dur,fscale:P.fscale};
 }
 async function encode(){
+  clearTimeout(autoT);   // an explicit encode supersedes any pending Auto encode
   if(!srcCv) return;
   if(live){setHudWarn('stop the mic first');return;}
   if(busy){again=true;return;}
   busy=true; $('bEnc').disabled=true; again=false;
+  // keep listening through a re-encode (Auto): remember where playback was and pick up there afterwards
+  if(playing&&cur&&actx) resumeAt=Math.max(0,actx.currentTime-startAt);
   stopPlay(true);
   const cfg=effCfg(), SR=cfg.SR, R=cfg.R, Cc=cfg.Cc;
   const N=Math.round(cfg.dur*SR), L=N/Cc;
@@ -406,7 +395,6 @@ async function encode(){
   const ampOf=P.amp==='db'
     ? v=>v<=0?0:Math.pow(10,(v-1)*rangeDb/20)*Math.min(1,v/0.03)
     : v=>v;
-  const rnd=seeded(0x5EC7A);   // same image → same sound, every time
   const out=new Float32Array(N);
   const A=new Float32Array(Cc), Pd=new Float32Array(Cc+2);
   for(let r=0;r<R;r++){
@@ -415,7 +403,7 @@ async function encode(){
     let any=false;
     for(let c=0;c<Cc;c++){const a=ampOf(M[r*Cc+c]);A[c]=a;if(a>0)any=true;}
     if(any){
-      const w=2*Math.PI*f/SR, k=2*Math.cos(w), ph0=P.phase==='rand'?rnd()*2*Math.PI:0;
+      const w=2*Math.PI*f/SR, k=2*Math.cos(w), ph0=P.phase==='rand'?Math.random()*2*Math.PI:0;
       Pd[0]=A[0]; for(let c=0;c<Cc;c++) Pd[c+1]=A[c]; Pd[Cc+1]=A[Cc-1];
       for(let j=0;j<=Cc;j++){
         const a0=Pd[j], a1=Pd[j+1];
@@ -439,10 +427,13 @@ async function encode(){
   let pk=0; for(let i=0;i<N;i++){const a=Math.abs(out[i]);if(a>pk)pk=a;}
   const sc=pk>0?(+P.level)/pk:0; for(let i=0;i<N;i++) out[i]*=sc;
   cur={data:out,sr:SR,dur:N/SR,name:'encoded',encoded:true,cfg:{fLo:cfg.fLo,fHi:cfg.fHi,R,Cc,dur:cfg.dur,fscale:cfg.fscale}};
-  pos=0; stale=false; busyMsg=''; busy=false; $('bEnc').disabled=false;
+  pos=0; stale=false; busyMsg=''; busy=false; $('bEnc').disabled=false; encState();
+  // mic / loaded audio switch the view off "fit to tone band"; an encode switches it back so the picture is in frame
+  if(autoUnfit){autoUnfit=false;setParam('vfit',true);}
   updateTime();
   await analyze();
   if(again){again=false;encode();}
+  else if(resumeAt>=0){ const t=resumeAt; resumeAt=-1; if(!live&&cur) startPlay(t<cur.dur-.05?t:0); }
 }
 
 /* ───────── STFT ───────── */
@@ -520,6 +511,7 @@ function makeLUT(){
 function layout(){
   dpr=Math.min(2,window.devicePixelRatio||1);
   const r=$('view').getBoundingClientRect();
+  cv.style.display='block'; cv.style.height=r.height+'px';
   cv.width=Math.max(20,Math.round(r.width*dpr)); cv.height=Math.max(20,Math.round(r.height*dpr));
   const ml=Math.round(36*dpr), mt=Math.round(18*dpr), mr=Math.round(8*dpr), mb=Math.round(16*dpr);
   plot={x0:ml,y0:mt,w:cv.width-ml-mr,h:cv.height-mt-mb};
@@ -530,7 +522,7 @@ function viewRange(){
   if(!live&&P.vfit&&cur&&cur.cfg){
     const pad=(cur.cfg.fHi-cur.cfg.fLo)*.05;
     lo=Math.max(0,cur.cfg.fLo-pad); hi=Math.min(nyq,cur.cfg.fHi+pad);
-  }else{lo=+P.vLo;hi=Math.min(+P.vHi,nyq);}
+  }else{lo=+P.vLo;hi=+P.vHi;}
   if(P.vscale==='log') lo=Math.max(lo,20);
   if(hi<=lo+50) hi=lo+50;
   return [lo,hi];
@@ -673,10 +665,27 @@ function readout(){
 function updateTime(){ $('tm').textContent=(cur?pos.toFixed(1)+' / '+cur.dur.toFixed(1):'0.0 / 0.0')+' s'; }
 
 /* ───────── playback ───────── */
+/* iPhone audio routing.
+   Safari treats web audio as "ambient" by default: the ring/silent switch mutes it and, after the mic has been used,
+   output can drop to the quiet earpiece. Asking for a "playback" session (or "play-and-record" while the mic is open)
+   sends it to the speaker and ignores the silent switch. Older iOS without navigator.audioSession gets the same effect
+   from a silent looping <audio> element started inside a tap. */
+function setSession(t){ try{ if(navigator.audioSession&&navigator.audioSession.type!==t) navigator.audioSession.type=t; }catch(e){} }
+let unlockEl=null;
+function unlockIOS(){
+  if(!IOS||navigator.audioSession||unlockEl) return;
+  const sr=8000,n=800,b=new ArrayBuffer(44+n*2),v=new DataView(b),w=(o,t)=>{for(let i=0;i<t.length;i++)v.setUint8(o+i,t.charCodeAt(i));};
+  w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
+  unlockEl=document.createElement('audio'); unlockEl.setAttribute('playsinline',''); unlockEl.loop=true;
+  unlockEl.src=URL.createObjectURL(new Blob([b],{type:'audio/wav'}));
+  const pr=unlockEl.play(); if(pr&&pr.catch) pr.catch(()=>{ unlockEl=null; });
+}
 function ensureCtx(){
   if(!actx) actx=new (window.AudioContext||window.webkitAudioContext)();
-  try{ if(navigator.audioSession&&!live) navigator.audioSession.type='playback'; }catch(e){}   // play even with the silent switch on
-  if(actx.state==='suspended') actx.resume();
+  setSession(live?'play-and-record':'playback');
+  unlockIOS();
+  if(actx.state!=='running') actx.resume().catch(()=>{});
 }
 function getBuf(){
   if(cur.buf) return cur.buf;
@@ -690,8 +699,10 @@ function startPlay(offset){
   if(!cur) return;
   ensureCtx(); stopSource();
   const s=actx.createBufferSource(); s.buffer=getBuf(); s.connect(actx.destination);
+  const off=Math.max(0,Math.min(offset,cur.dur-.01));
   s.onended=()=>{ if(s===curSrc&&playing){ endPlay(); } };
-  curSrc=s; s.start(0,Math.max(0,Math.min(offset,cur.dur-.01)));
+  curSrc=s; s.start(0,off);
+  setTimeout(()=>{ if(playing&&actx.state!=='running') setHudWarn('audio is blocked by the browser · tap Play again'); },500);
   startAt=actx.currentTime-offset; pos=offset; playing=true;
   $('bPlay').textContent='Pause';
   cancelAnimationFrame(rafId); rafId=requestAnimationFrame(tick);
@@ -714,10 +725,15 @@ function stopPlay(reset){
   updateTime(); draw();
 }
 $('bPlay').addEventListener('click',()=>{
-  if(!cur||live) return;
+  if(!cur) return;
+  if(live&&!playing&&P.lmode!=='loop'){   // the mic's echo cancellation would erase the phone's own speaker sound from the recording
+    P.lmode='loop'; if($('mmode')) $('mmode').value='loop'; reacquire();
+    setHudWarn('mic mode → Hear own playback (echo cancellation off) so the recording catches the speaker');
+  }
   if(playing) stopPlay(false); else startPlay(pos>=cur.dur-.05?0:pos);
 });
 $('bEnc').addEventListener('click',()=>encode());
+$('bImg').addEventListener('click',()=>$('fImg').click());
 $('auto').addEventListener('change',()=>{ if($('auto').checked&&stale) markStale(); });
 
 /* ───────── pointer: seek + readout ───────── */
@@ -760,8 +776,9 @@ $('fAud').addEventListener('change',async e=>{
     const n=buf.length, data=new Float32Array(n), chs=buf.numberOfChannels;
     for(let c=0;c<chs;c++){const ch=buf.getChannelData(c);for(let i=0;i<n;i++)data[i]+=ch[i]/chs;}
     cur={data,sr:buf.sampleRate,dur:buf.duration,buf,name:f.name,encoded:false};
+    
     pos=0; $('srcname').textContent=f.name;
-    setParam('vfit',false); setParam('vLo',0); setParam('vHi',buf.sampleRate/2);
+    if(P.vfit) autoUnfit=true; setParam('vfit',false); setParam('vLo',0); setParam('vHi',Math.floor(buf.sampleRate/2));   // whole band, so high-band pictures show
     updateTime(); await analyze();
     if(playAfterLoad){ playAfterLoad=false; startPlay(0); }
   }catch(err){playAfterLoad=false;busyMsg='';setHudWarn('could not decode that file (try mp3, m4a, wav or a screen recording)');}
@@ -769,13 +786,6 @@ $('fAud').addEventListener('change',async e=>{
 function dl(blob,name){
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name;
   document.body.appendChild(a); a.click(); setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},4000);
-}
-async function share(blob,name){
-  try{
-    const f=new File([blob],name,{type:blob.type});
-    if(navigator.canShare&&navigator.canShare({files:[f]})){ await navigator.share({files:[f]}); return; }
-  }catch(e){ if(e&&e.name==='AbortError') return; }
-  dl(blob,name);
 }
 function saveWav(){
   if(live){setHudWarn('stop the mic to save');return;}
@@ -786,7 +796,7 @@ function saveWav(){
   dv.setUint16(20,1,true); dv.setUint16(22,1,true); dv.setUint32(24,cur.sr,true); dv.setUint32(28,cur.sr*2,true);
   dv.setUint16(32,2,true); dv.setUint16(34,16,true); ws(36,'data'); dv.setUint32(40,n*2,true);
   for(let i=0;i<n;i++){const s=Math.max(-1,Math.min(1,d[i]));dv.setInt16(44+i*2,s<0?s*0x8000:s*0x7fff,true);}
-  share(new Blob([buf],{type:'audio/wav'}),'spectro_art.wav');
+  saveWavBlob(new Blob([buf],{type:'audio/wav'}),'spectro_art.wav');
 }
 function savePng(){ snapView(); }
 
@@ -837,11 +847,16 @@ async function attachCapture(){
   micSrc.connect(sp); sp.connect(micSink); micNode=sp;
 }
 async function openStream(){
-  const a={echoCancellation:!P.lraw,noiseSuppression:!P.lraw,autoGainControl:!P.lraw};
-  const d=$('mdev').value; if(d) a.deviceId={exact:d};
-  micStream=await navigator.mediaDevices.getUserMedia({audio:a});
+  // On iPhone, system default may preserve more of the high band than forced raw capture.
+  setSession('play-and-record');
+  const a=P.lmode==='loop'?{echoCancellation:false}
+        :P.lmode==='raw'?{echoCancellation:false,noiseSuppression:false,autoGainControl:false}
+        :P.lmode==='proc'?{echoCancellation:true,noiseSuppression:true,autoGainControl:true}:{};
+  const d=$('mdev')&&$('mdev').value; if(d) a.deviceId={exact:d};
+  micStream=await navigator.mediaDevices.getUserMedia({audio:Object.keys(a).length?a:true});
   micSrc=actx.createMediaStreamSource(micStream);
   await attachCapture();
+  const tr=micStream.getAudioTracks()[0],st=tr&&tr.getSettings?tr.getSettings():{};
 }
 function closeStream(){
   try{ if(micNode){ if(micNode.port) micNode.port.onmessage=null; else micNode.onaudioprocess=null; micNode.disconnect(); } }catch(e){}
@@ -852,8 +867,8 @@ function closeStream(){
 }
 async function listDevices(){
   try{
-    const ds=await navigator.mediaDevices.enumerateDevices(), sel=$('mdev'), keep=sel.value;
-    sel.innerHTML=''; const d0=document.createElement('option'); d0.value=''; d0.textContent='Default'; sel.appendChild(d0);
+    const ds=await navigator.mediaDevices.enumerateDevices(), sel=$('mdev'); if(!sel)return; const keep=sel.value;
+    sel.innerHTML=''; const d0=document.createElement('option'); d0.value=''; d0.textContent='Default input'; sel.appendChild(d0);
     let n=0;
     for(const d of ds){ if(d.kind!=='audioinput') continue; n++;
       const o=document.createElement('option'); o.value=d.deviceId; o.textContent=d.label||('Input '+n); sel.appendChild(o); }
@@ -866,18 +881,17 @@ async function startMic(){
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){setHudWarn('mic needs https or localhost');return;}
   micBusy=true;
   try{
-    try{ if(navigator.audioSession) navigator.audioSession.type='play-and-record'; }catch(e){}
-    ensureCtx(); stopPlay(true);
+    ensureCtx();
     liveSR=actx.sampleRate;
     recChunks=[]; recLen=0; recFull=false; totalW=0; fring.fill(0);
     sring=new Float32Array(Math.round(liveSR*2));
     lInfo.f=0; lInfo.db=-120; lInfo.cent=0; lInfo.clip=0; lInfo.clipAt=-1e9;
     await openStream();
     live=true; analyzeId++; busyMsg='';
-    setParam('vfit',false);
+    if(P.vfit) autoUnfit=true; setParam('vfit',false); setParam('vLo',0); setParam('vHi',Math.floor(liveSR/2));   // whole band, so high-band pictures show
     reconfigureLive();
     const bm=$('bMic'); bm.textContent='Stop mic'; bm.classList.add('p');
-    $('bPlay').disabled=true; $('bEnc').disabled=true;
+    $('bEnc').disabled=true;
     $('srcname').textContent='live mic';
     listDevices();
     cancelAnimationFrame(liveRaf); liveRaf=requestAnimationFrame(liveTick);
@@ -894,8 +908,8 @@ async function stopMic(){
   if(!live) return;
   live=false; cancelAnimationFrame(liveRaf);
   const sr=liveSR, chunks=recChunks, len=recLen;
-  closeStream(); recChunks=[];
-  try{ if(navigator.audioSession) navigator.audioSession.type='playback'; }catch(e){}
+  if(playing) stopPlay(true);
+  closeStream(); recChunks=[]; setSession('playback');
   const bm=$('bMic'); bm.textContent='Mic'; bm.classList.remove('p');
   $('bPlay').disabled=false; if(!busy) $('bEnc').disabled=false;
   if(len>=0.3*sr){
@@ -911,7 +925,7 @@ async function stopMic(){
 }
 function liveParamChanged(k){
   if(!live) return;
-  if(k==='lraw') reacquire(); else reconfigureLive();
+  reconfigureLive();
 }
 function reconfigureLive(){
   lN=+P.fft; lbins=lN/2+1;
@@ -1162,17 +1176,51 @@ function refreshStats(){
 function saveStats(){
   if(live){setHudWarn('stop the mic to save');return;}
   refreshStats(); if(!lastStats) return;
-  share(new Blob([JSON.stringify(lastStats,null,2)],{type:'application/json'}),'spectro_stats.json');
+  dl(new Blob([JSON.stringify(lastStats,null,2)],{type:'application/json'}),'spectro_stats.json');
 }
 
 
+function saveWavBlob(blob,name){
+ // iOS Safari can treat an audio Blob URL as media navigation instead of a download.
+ // Use file sharing so the native sheet can place the WAV in Files.
+ if(IOS){
+  if(typeof File!=='function'||typeof navigator.canShare!=='function'||typeof navigator.share!=='function'){
+   const msg='This browser cannot save WAV files directly. Open Spectro Art in Safari, then try Save WAV again.';
+   setHudWarn(msg);alert(msg);return;
+  }
+  const file=new File([blob],name,{type:'audio/wav',lastModified:Date.now()});
+  let supported=false;
+  try{supported=navigator.canShare({files:[file]});}catch(e){supported=false;}
+  if(!supported){
+   const msg='This browser does not support sharing this WAV file. Open Spectro Art in Safari and try again.';
+   setHudWarn(msg);alert(msg);return;
+  }
+  try{
+   // Invoke immediately from the button's click gesture. Choose “Save to Files” in the sheet.
+   const result=navigator.share({files:[file],title:name});
+   if(result&&typeof result.catch==='function')result.catch(err=>{
+    if(err&&err.name==='AbortError')return;
+    const msg='WAV share failed: '+(err&&err.message?err.message:'unknown error');
+    setHudWarn(msg);
+   });
+  }catch(err){
+   const msg='WAV share failed: '+(err&&err.message?err.message:'unknown error');
+   setHudWarn(msg);alert(msg);
+  }
+  return;
+ }
+ // Standard browsers use their normal download behavior.
+ dl(blob,name);
+}
 
-
-/* ───────── snapshot ───────── */
 function snapView(){
+  const r=$('view').getBoundingClientRect(), c=document.createElement('canvas');
+  c.width=Math.round(r.width*dpr); c.height=Math.round(r.height*dpr);
+  const x=c.getContext('2d'); x.fillStyle='#0d0c11'; x.fillRect(0,0,c.width,c.height);
   const was=curs.on; curs.on=false; draw();
-  $('snapImg').src=cv.toDataURL('image/png'); $('snapOv').style.display='flex';
-  curs.on=was; draw();
+  x.drawImage(cv,0,0);
+  curs.on=was;
+  $('snapImg').src=c.toDataURL('image/png'); $('snapOv').style.display='flex';
 }
 $('bSnap').addEventListener('click',snapView);
 $('snapOv').addEventListener('click',e=>{ if(e.target.id!=='snapImg') $('snapOv').style.display='none'; });
